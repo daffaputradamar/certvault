@@ -15,7 +15,7 @@ import { PasswordGenerator } from './PasswordGenerator';
 interface CredentialFormProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
-  onSave: (data: any) => Promise<void>;
+  onSave: (data: Credential | Omit<Credential, 'id'>) => Promise<void>;
   credential?: Credential;
 }
 

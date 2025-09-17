@@ -1,10 +1,11 @@
 'use client';
 
-// Helper to convert ArrayBuffer to Base64
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
+// Helper to convert ArrayBuffer/Uint8Array to Base64
+function arrayBufferToBase64(buffer: ArrayBuffer | Uint8Array): string {
+  const view = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let binary = '';
-  const bytes = new Uint8Array(buffer);
-  const len = bytes.byteLength;
+  const bytes = view;
+  const len = view.byteLength;
   for (let i = 0; i < len; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
@@ -23,7 +24,7 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
 }
 
 // Derives a key from a password and salt using PBKDF2
-async function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKey(password: string, salt: ArrayBuffer): Promise<CryptoKey> {
   const enc = new TextEncoder();
   const keyMaterial = await window.crypto.subtle.importKey(
     'raw',
@@ -35,7 +36,7 @@ async function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey>
   return window.crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
-      salt: salt,
+  salt,
       iterations: 100000,
       hash: 'SHA-256',
     },
@@ -63,7 +64,7 @@ export async function encryptData(
   );
 
   return {
-    iv: arrayBufferToBase64(iv),
+    iv: arrayBufferToBase64(iv.buffer),
     encryptedData: arrayBufferToBase64(encryptedData),
   };
 }
@@ -89,12 +90,12 @@ export async function decryptData(
 
 // Generates a CryptoKey from a master password.
 export async function getKeyFromPassword(password: string, salt: string): Promise<CryptoKey> {
-    const saltBuffer = base64ToArrayBuffer(salt);
-    return deriveKey(password, saltBuffer);
+  const saltBuffer = base64ToArrayBuffer(salt);
+  return deriveKey(password, saltBuffer);
 }
 
 // Generates a new salt
 export function generateSalt(): string {
-    const salt = window.crypto.getRandomValues(new Uint8Array(16));
-    return arrayBufferToBase64(salt);
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  return arrayBufferToBase64(salt.buffer);
 }

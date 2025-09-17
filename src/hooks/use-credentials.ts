@@ -9,12 +9,15 @@ const SALT_KEY = 'certvault-salt';
 const VAULT_KEY = 'certvault-data';
 const VERIFICATION_KEY = 'certvault-verification';
 
+// Enhancements: remote sync with Neon (via /api/credentials)
+
 export const useCredentials = () => {
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [isLocked, setIsLocked] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [masterKey, setMasterKey] = useState<CryptoKey | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -28,14 +31,32 @@ export const useCredentials = () => {
     }
   }, []);
 
+  const fetchRemoteVault = useCallback(async (): Promise<EncryptedCredential[]> => {
+    try {
+      const res = await fetch('/api/credentials', { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to fetch remote credentials');
+      return await res.json();
+    } catch (e) {
+      console.warn('Remote fetch failed, falling back to local only', e);
+      return [];
+    }
+  }, []);
+
   const loadCredentials = useCallback(async (key: CryptoKey) => {
     try {
-      const encryptedVault = localStorage.getItem(VAULT_KEY);
-      if (!encryptedVault) {
-        setCredentials([]);
-        return;
+      // First check remote; if remote empty fallback to local
+      const remote = await fetchRemoteVault();
+      let encryptedCredentials: EncryptedCredential[] = remote;
+      if (!remote.length) {
+        const encryptedVault = localStorage.getItem(VAULT_KEY);
+        if (encryptedVault) {
+            encryptedCredentials = JSON.parse(encryptedVault);
+        }
+      } else {
+        // Store remote copy locally for offline capability
+        localStorage.setItem(VAULT_KEY, JSON.stringify(remote));
       }
-      const encryptedCredentials: EncryptedCredential[] = JSON.parse(encryptedVault);
+
       const decryptedCredentials: Credential[] = await Promise.all(
         encryptedCredentials.map(async (cred) => {
           const decryptedData = await decryptData(key, cred.iv, cred.data);
@@ -52,7 +73,7 @@ export const useCredentials = () => {
       });
       setCredentials([]);
     }
-  }, [toast]);
+  }, [toast, fetchRemoteVault]);
 
   const persistCredentials = useCallback(async (key: CryptoKey, creds: Credential[]) => {
     try {
@@ -63,6 +84,24 @@ export const useCredentials = () => {
         })
       );
       localStorage.setItem(VAULT_KEY, JSON.stringify(encryptedCredentials));
+
+      // Sync remote (fire and forget sequence: naive full sync currently)
+      setIsSyncing(true);
+      // Strategy: delete all then reinsert (could optimize later)
+      try {
+        await fetch('/api/credentials', { method: 'DELETE' });
+        await Promise.all(encryptedCredentials.map(ec =>
+          fetch('/api/credentials', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ec)
+          })
+        ));
+      } catch (e) {
+        console.warn('Remote sync failed, will retry on next change', e);
+      } finally {
+        setIsSyncing(false);
+      }
     } catch (error) {
       console.error('Failed to persist credentials:', error);
       toast({
@@ -115,7 +154,7 @@ export const useCredentials = () => {
 
       const key = await getKeyFromPassword(password, salt);
       const { iv, encryptedData } = JSON.parse(verificationData);
-      
+
       const verificationText = await decryptData(key, iv, encryptedData);
 
       if (verificationText !== 'verified') {
@@ -183,6 +222,7 @@ export const useCredentials = () => {
     isLocked,
     isInitialized,
     isLoading,
+    isSyncing,
     lock,
     unlock,
     setInitialPassword,
