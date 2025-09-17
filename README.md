@@ -6,67 +6,51 @@ To get started, take a look at src/app/page.tsx.
 
 # CertVault
 
-Secure client-side encrypted credential vault built with Next.js, now with optional Neon Postgres persistence.
+Secure client-side encrypted credential vault built with Next.js. Data can be persisted to Neon Postgres via Drizzle ORM, while keeping zero-knowledge encryption.
 
-## Features
+## Database (Drizzle + Neon)
 
-- Client-side AES-GCM encryption derived from master password (zero-knowledge server)
-- Local fallback (localStorage) for offline use
-- Optional cloud persistence via Neon Postgres (stores only encrypted blobs + IV)
-- Strong password generator (flow)
-
-## Neon Integration
-
-1. Create a Neon project and database.
-2. Copy the connection string (include `?sslmode=require`). Example:
-   `postgres://user:password@ep-...pooler.neon.tech/neondb?sslmode=require`
-3. Create a `.env.local` file in the project root:
+- Install packages: drizzle-orm, drizzle-kit, tsx, @neondatabase/serverless
+- Create `drizzle.config.ts` (already included)
+- Define schema in `src/db/schema.ts` (already included)
+- Set `DATABASE_URL` in `.env.local`:
 
 ```
-NEON_DATABASE_URL=postgres://user:password@ep-...pooler.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgres://user:pass@ep-...pooler.neon.tech/neondb?sslmode=require
 ```
 
-4. On first API call the table is created automatically:
+- Apply schema using Drizzle Kit (choose one):
+  - Quick push (dev):
+    - npx drizzle-kit push
+  - Migrations:
+    - npx drizzle-kit generate
+    - npx drizzle-kit migrate
 
-```sql
-CREATE TABLE IF NOT EXISTS credentials (
-  id TEXT PRIMARY KEY,
-  iv TEXT NOT NULL,
-  data TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-```
+Drizzle outputs SQL and snapshots to the `drizzle/` folder.
 
-All fields (`iv`, `data`) are opaque base64 values produced client-side. The server never sees plaintext credentials or master password.
+## Master Password Handling
 
-## Running Locally
+- The master password never touches the server or database.
+- A key is derived in-browser using PBKDF2 (SHA-256, 100k iters) from the master password and a per-user salt.
+- The salt and an encrypted verification token are stored locally in the browser (localStorage) to validate the password on unlock.
+- All credentials are encrypted client-side with AES-GCM using the derived key. Only ciphertext (data) and IV are sent to the backend.
 
-Install deps and start dev server:
+Cross-device options:
+- To unlock on another device, you need the same salt. You can sync the salt by storing it in the database as part of a user profile (still not secret) or exporting/importing it. For true multi-user, introduce authenticated users and store salts server-side per user.
+- Never store the master password or the derived key server-side.
 
-```
-npm install
-npm run dev
-```
+## API
 
-If `NEON_DATABASE_URL` is omitted, the app will still function using only localStorage.
+- `GET /api/credentials` — list encrypted credentials
+- `POST /api/credentials` — add encrypted credential `{ id, iv, data }`
+- `DELETE /api/credentials` — delete all
+- `GET /api/credentials/:id` — fetch single
+- `PUT /api/credentials/:id` — update `{ iv, data }`
+- `DELETE /api/credentials/:id` — delete single
 
-## Security Model
+## Local/Offline Mode
 
-- Master password never leaves the browser
-- PBKDF2 (100k iterations, SHA-256) -> 256-bit AES-GCM key
-- Each credential encrypted individually with random 96-bit IV
-- Verification token stored encrypted to validate password on unlock
-- Remote sync currently replaces full credential set (future optimization: diff uploads)
-
-## API Routes
-
-- `GET /api/credentials` – list encrypted credentials
-- `POST /api/credentials` – add encrypted credential { id, iv, data }
-- `DELETE /api/credentials` – delete all (dev/reset)
-- `GET /api/credentials/:id` – fetch single
-- `PUT /api/credentials/:id` – update { iv, data }
-- `DELETE /api/credentials/:id` – delete single
+If `DATABASE_URL` is not set or the network fails, the app falls back to localStorage. Encryption is always client-side.
 
 ## Future Enhancements
 

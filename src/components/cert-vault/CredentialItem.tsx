@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { Credential } from '@/lib/types';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Globe, User, Eye, EyeOff, Edit, Trash2 } from 'lucide-react';
 import { CopyButton } from './CopyButton';
@@ -34,33 +34,89 @@ export function CredentialItem({ credential, onUpdate, onDelete }: CredentialIte
       <Card className="flex flex-col">
         <CardHeader>
           <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-2 overflow-hidden">
-                <Globe className="h-5 w-5 text-primary flex-shrink-0" />
-                <CardTitle className="truncate text-lg" title={credential.url}>
-                {credential.url}
-                </CardTitle>
-            </div>
+      <div className="flex items-center gap-2 overflow-hidden">
+        <Globe className="h-5 w-5 text-primary flex-shrink-0" />
+        <CardTitle
+          className="truncate text-lg"
+          title={credential.label || (credential.type === 'website' ? credential.url : credential.type === 'api' ? credential.service : credential.type === 'ssh' ? credential.host : 'Credential')}>
+          {credential.label || (credential.type === 'website' ? credential.url : credential.type === 'api' ? credential.service : credential.type === 'ssh' ? credential.host : 'Credential')}
+        </CardTitle>
+      </div>
           </div>
         </CardHeader>
         <CardContent className="flex-grow space-y-4">
-          <div className="flex items-center gap-2">
-            <User className="h-5 w-5 text-accent flex-shrink-0" />
-            <div className="flex-grow flex items-center justify-between">
-              <p className="truncate font-mono text-sm">{credential.username}</p>
-              <CopyButton textToCopy={credential.username} tooltipText="Copy username" />
+          {/* Fields vary by type; render common details */}
+          {credential.type === 'website' && (
+            <>
+              <div className="flex items-center gap-2">
+                <User className="h-5 w-5 text-accent flex-shrink-0" />
+                <div className="flex-grow flex items-center justify-between">
+                  <p className="truncate font-mono text-sm">{credential.username}</p>
+                  <CopyButton textToCopy={credential.username} tooltipText="Copy username" />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="icon" className="h-7 w-7 text-accent hover:text-accent hover:bg-accent/10" onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </Button>
+                <div className="flex-grow flex items-center justify-between">
+                  <p className="truncate font-mono text-sm">
+                    {showPassword ? credential.password : '••••••••••••'}
+                  </p>
+                  <CopyButton textToCopy={credential.password} tooltipText="Copy password" />
+                </div>
+              </div>
+            </>
+          )}
+
+          {credential.type === 'api' && (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="truncate font-mono text-sm">{credential.service}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="icon" className="h-7 w-7 text-accent hover:text-accent hover:bg-accent/10" onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </Button>
+                <div className="flex-grow flex items-center justify-between">
+                  <p className="truncate font-mono text-sm">{showPassword ? credential.apiKey : '••••••••••••'}</p>
+                  <CopyButton textToCopy={credential.apiKey} tooltipText="Copy API key" />
+                </div>
+              </div>
+            </>
+          )}
+
+          {credential.type === 'ssh' && (
+            <>
+              <div className="flex items-center justify-between">
+                <p className="truncate font-mono text-sm">{credential.host}:{credential.port || 22}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <User className="h-5 w-5 text-accent flex-shrink-0" />
+                <div className="flex-grow flex items-center justify-between">
+                  <p className="truncate font-mono text-sm">{credential.username}</p>
+                  <CopyButton textToCopy={credential.username} tooltipText="Copy username" />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="icon" className="h-7 w-7 text-accent hover:text-accent hover:bg-accent/10" onClick={() => setShowPassword(!showPassword)}>
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </Button>
+                <div className="flex-grow flex items-center justify-between">
+                  <p className="truncate font-mono text-sm">{showPassword ? credential.password : '••••••••••••'}</p>
+                  <CopyButton textToCopy={credential.password} tooltipText="Copy password" />
+                </div>
+              </div>
+            </>
+          )}
+
+          {Array.isArray(credential.tags) && credential.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1 pt-2">
+              {credential.tags.map((t) => (
+                <span key={t} className="text-xs bg-muted px-2 py-0.5 rounded">{t}</span>
+              ))}
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-accent hover:text-accent hover:bg-accent/10" onClick={() => setShowPassword(!showPassword)}>
-              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-            </Button>
-            <div className="flex-grow flex items-center justify-between">
-              <p className="truncate font-mono text-sm">
-                {showPassword ? credential.password : '••••••••••••'}
-              </p>
-              <CopyButton textToCopy={credential.password} tooltipText="Copy password" />
-            </div>
-          </div>
+          )}
         </CardContent>
         <CardFooter className="justify-end gap-2">
            <Button variant="outline" size="icon" onClick={() => setIsEditFormOpen(true)}>
@@ -92,7 +148,7 @@ export function CredentialItem({ credential, onUpdate, onDelete }: CredentialIte
       <CredentialForm
         isOpen={isEditFormOpen}
         onOpenChange={setIsEditFormOpen}
-        onSave={onUpdate}
+        onSave={(data) => onUpdate(data as Credential)}
         credential={credential}
       />
     </>

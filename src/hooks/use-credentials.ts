@@ -31,6 +31,29 @@ export const useCredentials = () => {
     }
   }, []);
 
+  // Attempt to pull salt + verification token from server if not present locally (cross-device init)
+  useEffect(() => {
+    const hydrateFromServer = async () => {
+      try {
+        const localSalt = localStorage.getItem(SALT_KEY);
+        const localVerification = localStorage.getItem(VERIFICATION_KEY);
+        if (localSalt && localVerification) return; // already initialized locally
+
+        const res = await fetch('/api/vault-meta', { cache: 'no-store' });
+        if (!res.ok) return;
+        const meta = await res.json();
+        if (meta && meta.salt && meta.verificationIv && meta.verificationData) {
+          localStorage.setItem(SALT_KEY, meta.salt as string);
+          localStorage.setItem(VERIFICATION_KEY, JSON.stringify({ iv: meta.verificationIv, encryptedData: meta.verificationData }));
+          setIsInitialized(true);
+        }
+      } catch {
+        // Silent: server meta may not exist yet
+      }
+    };
+    void hydrateFromServer();
+  }, []);
+
   const fetchRemoteVault = useCallback(async (): Promise<EncryptedCredential[]> => {
     try {
       const res = await fetch('/api/credentials', { cache: 'no-store' });
@@ -41,6 +64,59 @@ export const useCredentials = () => {
       return [];
     }
   }, []);
+
+  // Normalize legacy/plain objects into the new Credential union shape
+  function normalizeCredential(raw: unknown): Credential {
+    const r = raw as Record<string, unknown>;
+    const id = typeof r.id === 'string' && r.id ? r.id : crypto.randomUUID();
+    const label = typeof r.label === 'string' ? r.label : undefined;
+    const tags = Array.isArray(r.tags) ? (r.tags.filter((t): t is string => typeof t === 'string')) : undefined;
+    const base = { id, label, tags } as const;
+
+    const t = typeof r.type === 'string' ? r.type : undefined;
+    if (t === 'website') {
+      return {
+        ...base,
+        type: 'website',
+        url: typeof r.url === 'string' ? r.url : '',
+        username: typeof r.username === 'string' ? r.username : '',
+        password: typeof r.password === 'string' ? r.password : ''
+      };
+    }
+    if (t === 'api') {
+      return {
+        ...base,
+        type: 'api',
+        service: typeof r.service === 'string' ? r.service : '',
+        apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
+        description: typeof r.description === 'string' ? r.description : undefined
+      };
+    }
+    if (t === 'ssh') {
+      const portRaw = r.port;
+      const portNum = typeof portRaw === 'number' ? portRaw : (typeof portRaw === 'string' && portRaw ? Number(portRaw) : undefined);
+      return {
+        ...base,
+        type: 'ssh',
+        host: typeof r.host === 'string' ? r.host : '',
+        port: Number.isFinite(portNum as number) ? (portNum as number) : undefined,
+        username: typeof r.username === 'string' ? r.username : '',
+        password: typeof r.password === 'string' ? r.password : '',
+        description: typeof r.description === 'string' ? r.description : undefined
+      };
+    }
+    // Legacy data: if it looks like a website credential (url+username+password)
+    if (typeof r.url === 'string' && typeof r.username === 'string' && typeof r.password === 'string') {
+      return { ...base, type: 'website', url: r.url, username: r.username, password: r.password } as Credential;
+    }
+    // Fallback to other
+    return {
+      ...base,
+      type: 'other',
+      description: typeof r.description === 'string' ? r.description : undefined,
+      secret: typeof r.secret === 'string' ? r.secret : undefined
+    } as Credential;
+  }
 
   const loadCredentials = useCallback(async (key: CryptoKey) => {
     try {
@@ -60,7 +136,8 @@ export const useCredentials = () => {
       const decryptedCredentials: Credential[] = await Promise.all(
         encryptedCredentials.map(async (cred) => {
           const decryptedData = await decryptData(key, cred.iv, cred.data);
-          return JSON.parse(decryptedData);
+          const parsed = JSON.parse(decryptedData);
+          return normalizeCredential(parsed);
         })
       );
       setCredentials(decryptedCredentials);
@@ -97,8 +174,8 @@ export const useCredentials = () => {
             body: JSON.stringify(ec)
           })
         ));
-      } catch (e) {
-        console.warn('Remote sync failed, will retry on next change', e);
+      } catch {
+        console.warn('Remote sync failed, will retry on next change');
       } finally {
         setIsSyncing(false);
       }
@@ -120,6 +197,17 @@ export const useCredentials = () => {
       const key = await getKeyFromPassword(password, salt);
       const { iv, encryptedData } = await encryptData(key, 'verified');
       localStorage.setItem(VERIFICATION_KEY, JSON.stringify({ iv, encryptedData }));
+
+      // Persist salt + verification to server for cross-device unlock (never store plaintext)
+      try {
+        await fetch('/api/vault-meta', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ salt, verificationIv: iv, verificationData: encryptedData })
+        });
+      } catch {
+        console.warn('Failed to sync vault meta to server; device will remain local-only until next attempt');
+      }
 
       setMasterKey(key);
       setIsInitialized(true);
@@ -145,8 +233,27 @@ export const useCredentials = () => {
   const unlock = useCallback(async (password: string) => {
     setIsLoading(true);
     try {
-      const salt = localStorage.getItem(SALT_KEY);
-      const verificationData = localStorage.getItem(VERIFICATION_KEY);
+      let salt = localStorage.getItem(SALT_KEY);
+      let verificationData = localStorage.getItem(VERIFICATION_KEY);
+
+      // If not initialized locally, attempt to fetch server meta once
+      if (!salt || !verificationData) {
+        try {
+          const res = await fetch('/api/vault-meta', { cache: 'no-store' });
+          if (res.ok) {
+            const meta = await res.json();
+            if (meta && meta.salt && meta.verificationIv && meta.verificationData) {
+              salt = meta.salt as string;
+              verificationData = JSON.stringify({ iv: meta.verificationIv, encryptedData: meta.verificationData });
+              localStorage.setItem(SALT_KEY, salt);
+              localStorage.setItem(VERIFICATION_KEY, verificationData);
+              setIsInitialized(true);
+            }
+          }
+        } catch {
+          // ignore; will fail below if still missing
+        }
+      }
 
       if (!salt || !verificationData) {
         throw new Error('Vault is not initialized.');
@@ -192,8 +299,8 @@ export const useCredentials = () => {
 
   const addCredential = useCallback(async (credentialData: Omit<Credential, 'id'>) => {
     if (!masterKey) return;
-    const newCredential = { ...credentialData, id: crypto.randomUUID() };
-    const newCredentials = [...credentials, newCredential];
+    const newCredential = { ...credentialData, id: crypto.randomUUID() } as Credential;
+    const newCredentials = [...credentials, newCredential] as Credential[];
     setCredentials(newCredentials);
     await persistCredentials(masterKey, newCredentials);
     toast({ title: 'Success', description: 'Credential added.' });
@@ -203,7 +310,7 @@ export const useCredentials = () => {
     if (!masterKey) return;
     const newCredentials = credentials.map((c) =>
       c.id === updatedCredential.id ? updatedCredential : c
-    );
+    ) as Credential[];
     setCredentials(newCredentials);
     await persistCredentials(masterKey, newCredentials);
     toast({ title: 'Success', description: 'Credential updated.' });
